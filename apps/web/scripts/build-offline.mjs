@@ -1,0 +1,10 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { gerarServiceWorker } from './service-worker.mjs';
+const root = new URL('../dist/',import.meta.url);
+const html = await readFile(new URL('index.html',root),'utf8');
+const assets = [...html.matchAll(/(?:src|href)="(\/[^"?]+)"/g)].map(x => x[1]);
+const files = [...new Set(['/','/index.html','/manifest.webmanifest','/icon.svg',...assets])];
+const version = createHash('sha256').update(html).digest('hex').slice(0,16);
+await writeFile(new URL('sw.js',root),gerarServiceWorker(files,version));
+console.log('Offline: app shell e assets versionados gerados.');

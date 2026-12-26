@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.npm-cache/
+*.log
+*.tsbuildinfo
+
+.env
+.env.*
+!.env.example
+
+# Dados locais e backups de prontuários nunca entram no repositório.
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.nutriuti
+*.nutriuti-backup
+
+/publication/

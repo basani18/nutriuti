@@ -1,0 +1,10 @@
+import {loadEnv} from 'vite';
+import {z} from 'zod';
+import {fileURLToPath} from 'node:url';
+const env=loadEnv('development',fileURLToPath(new URL('../',import.meta.url)),'VITE_');
+if(!env.VITE_SUPABASE_URL || !env.VITE_SUPABASE_PUBLISHABLE_KEY)throw new Error('Configure URL e chave publicável.');
+const resposta=await globalThis.fetch(new URL('/auth/v1/settings',env.VITE_SUPABASE_URL),{headers:{apikey:env.VITE_SUPABASE_PUBLISHABLE_KEY},signal:globalThis.AbortSignal.timeout(10000)});
+if(!resposta.ok)throw new Error(`Falha ao consultar configuração pública: HTTP ${resposta.status}`);
+const schema=z.object({external:z.object({google:z.boolean().optional()}).passthrough()}).passthrough();
+const dados=schema.parse(await resposta.json());
+console.log(JSON.stringify({autenticacaoAcessivel:true,googleHabilitado:dados.external.google===true}));

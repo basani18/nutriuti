@@ -1,0 +1,76 @@
+import { describe,it,expect } from 'vitest';
+import { nrs2002,mnutric,must,avaliarGlim,avaliarNutricional,nutriVazio } from './nutrition';
+const nrsBase={idade:50,inicial:['nao','nao','nao','sim'],nutricao:1,doenca:2,evidencia:'Baixa ingestão na semana anterior e doença com estresse moderado.'};
+const nutricBase={idade:50,apache:20,sofa:6,comorbidades:1,diasAntesUti:0,admissaoConfirmada:true};
+const mustBase={idade:50,imc:23,antropometriaConfiavel:true,perda:0,meses:3,involuntaria:'nao',efeitoAgudo:'nao'};
+const triagem=nrs2002(nrsBase);
+const glimBase={triagem,suspeitaClinica:false,justificativa:'',idade:50,imc:23,antropometriaConfiavel:true,populacao:'geral',perda:0,meses:3,involuntaria:'nao',musculo:'nao',metodo:'Exame físico segundo protocolo',medida:'Sem redução nos grupos avaliados',referenciaMusculo:'Protocolo institucional documentado',ingestao:'normal',ingestaoPct:null,ingestaoDias:null,absorcao:'nao',evidenciaAbsorcao:'',inflamacao:'sim',evidenciaInflamacao:'Doença aguda inflamatória documentada pela equipe',revisado:false};
+const c=(d:Parameters<typeof avaliarGlim>[0],id:string)=>avaliarGlim(d).criterios.find(x=>x.id===id)!.estado;
+
+describe('NRS-2002 · domínios e soma conferida',()=>{
+ it('1 nutricional + 2 doença + 0 idade = 3 (risco)',()=>{const r=nrs2002(nrsBase);expect(r.pontos).toBe(3);expect(r.risco).toBe(true);expect(r.componentes.map(c=>c.pontos)).toEqual([1,2,0]);});
+ it.each([[69,3],[70,4],[71,4]])('idade %s => total %s',(idade,total)=>expect(nrs2002({...nrsBase,idade}).pontos).toBe(total));
+ it('3 + 3 + 1 = 7, máximo',()=>expect(nrs2002({...nrsBase,idade:70,nutricao:3,doenca:3}).pontos).toBe(7));
+ it('1 + 1 = 2, sem risco pelo escore',()=>{const r=nrs2002({...nrsBase,doenca:1});expect(r.pontos).toBe(2);expect(r.risco).toBe(false);});
+ it('quatro respostas negativas não inventam escore final zero',()=>{const r=nrs2002({...nrsBase,inicial:['nao','nao','nao','nao'],nutricao:null,doenca:null,evidencia:''});expect(r.risco).toBe(false);expect(r.pontos).toBeNull();expect(r.classificacao).toContain('inicial negativa');});
+ it.each(['sim','nao'])('questão inicial desconhecida mantém pendência mesmo com outra %s',outra=>{const r=nrs2002({...nrsBase,inicial:['',outra,'nao','nao']});expect(r.risco).toBeNull();});
+ it.each([{nutricao:null},{doenca:null},{nutricao:4},{doenca:-1},{evidencia:''},{idade:17},{idade:NaN},{idade:70.5}])('não pontua com dado inválido ou ausente %j',d=>expect(nrs2002({...nrsBase,...d}).pontos).toBeNull());
+ it('zero explicitamente classificado é aceito',()=>expect(nrs2002({...nrsBase,nutricao:0,doenca:0}).pontos).toBe(0));
+});
+describe('mNUTRIC · limiares do instrumento original sem IL-6',()=>{
+ it('50 anos 1 + APACHE20 2 + SOFA6 1 + 0 + 0 = 4',()=>{const r=mnutric(nutricBase);expect(r.pontos).toBe(4);expect(r.risco).toBe(false);});
+ it('duas comorbidades somam 1, total 5 e alto risco',()=>{const r=mnutric({...nutricBase,comorbidades:2});expect(r.pontos).toBe(5);expect(r.risco).toBe(true);});
+ it('máximo: 2 + 3 + 2 + 1 + 1 = 9',()=>expect(mnutric({idade:75,apache:28,sofa:10,comorbidades:2,diasAntesUti:1,admissaoConfirmada:true}).pontos).toBe(9));
+ it('mínimo: 0 + 0 + 0 + 0 + 0 = 0',()=>expect(mnutric({...nutricBase,idade:49,apache:14,sofa:5}).pontos).toBe(0));
+ it.each([[49,0],[50,1],[74,1],[75,2]])('idade %s vale %s',(idade,pontos)=>expect(mnutric({...nutricBase,idade}).componentes[0].pontos).toBe(pontos));
+ it.each([[14,0],[15,1],[19,1],[20,2],[27,2],[28,3],[71,3]])('APACHE II %s vale %s',(apache,pontos)=>expect(mnutric({...nutricBase,apache}).componentes[1].pontos).toBe(pontos));
+ it.each([[5,0],[6,1],[9,1],[10,2],[24,2]])('SOFA original %s vale %s',(sofa,pontos)=>expect(mnutric({...nutricBase,sofa}).componentes[2].pontos).toBe(pontos));
+ it.each([[0.99,0],[1,1],[1.5,1]])('dias pré-UTI %s valem %s',(diasAntesUti,pontos)=>expect(mnutric({...nutricBase,diasAntesUti}).componentes[4].pontos).toBe(pontos));
+ it.each([{apache:null},{apache:72},{sofa:25},{sofa:6.5},{idade:17},{comorbidades:-1},{diasAntesUti:NaN},{admissaoConfirmada:false}])('não transforma ausente/inválido em risco baixo %j',d=>expect(mnutric({...nutricBase,...d}).risco).toBeNull());
+});
+describe('MUST · BAPEN',()=>{
+ it.each([[18.49,2],[18.5,1],[20,1],[20.0001,0]])('IMC %s vale %s sem arredondar',(imc,pontos)=>expect(must({...mustBase,imc}).componentes[0].pontos).toBe(pontos));
+ it.each([[4.99,0],[5,1],[10,1],[10.0001,2]])('perda %s%% vale %s',(perda,pontos)=>expect(must({...mustBase,involuntaria:'sim',perda}).componentes[1].pontos).toBe(pontos));
+ it('2 IMC + 2 perda + 2 efeito agudo = 6',()=>{const r=must({...mustBase,imc:18,involuntaria:'sim',perda:11,efeitoAgudo:'sim'});expect(r.pontos).toBe(6);expect(r.classificacao).toBe('Alto risco');});
+ it('um ponto já identifica risco médio',()=>{const r=must({...mustBase,imc:20});expect(r.risco).toBe(true);expect(r.classificacao).toBe('Risco médio');});
+ it('nenhuma perda involuntária permite desconhecer o peso anterior',()=>expect(must({...mustBase,perda:null,meses:null}).pontos).toBe(0));
+ it('ganho de peso não gera pontuação por perda',()=>expect(must({...mustBase,involuntaria:'sim',perda:-2}).componentes[1].pontos).toBe(0));
+ it.each([2.99,6.01])('não usa perda de %s meses fora da janela MUST',meses=>expect(must({...mustBase,involuntaria:'sim',perda:6,meses}).risco).toBeNull());
+ it.each([3,6])('aceita perda na borda da janela: %s meses',meses=>expect(must({...mustBase,involuntaria:'sim',perda:6,meses}).pontos).toBe(1));
+ it('não pontua sem antropometria confiável',()=>expect(must({...mustBase,antropometriaConfiavel:false}).pontos).toBeNull());
+ it('não assume ausência do efeito agudo',()=>expect(must({...mustBase,efeitoAgudo:''}).risco).toBeNull());
+});
+describe('GLIM 2025 · identificação e gravidade',()=>{
+ it('etiologia isolada não basta e não produz estágio',()=>{const r=avaliarGlim(glimBase);expect(r.completos).toBe(true);expect(r.status).toBe('criterios_nao_identificados');expect(r.gravidade).toBeNull();});
+ it('perda6% em6meses + inflamação => estágio1',()=>{const r=avaliarGlim({...glimBase,involuntaria:'sim',perda:6,meses:6});expect(r.status).toBe('criterios_presentes');expect(r.gravidade).toBe('moderada');expect(r.revisado).toBe(false);});
+ it.each([[5,6,'ausente'],[5.0001,6,'presente'],[10,7,'ausente'],[10.0001,7,'presente']])('perda%s em%s meses: %s',(perda,meses,esperado)=>expect(c({...glimBase,involuntaria:'sim',perda,meses},'perda')).toBe(esperado));
+ it.each([[10,6,'moderada'],[10.0001,6,'grave'],[20,7,'moderada'],[20.0001,7,'grave']])('gravidade perda%s em%s meses: %s',(perda,meses,esperado)=>expect(avaliarGlim({...glimBase,involuntaria:'sim',perda,meses}).gravidade).toBe(esperado));
+ it.each([[69,20,'ausente'],[69,19.999,'presente'],[70,22,'ausente'],[70,21.999,'presente']])('IMC geral idade%s IMC%s => %s',(idade,imc,esperado)=>expect(c({...glimBase,idade,imc},'imc')).toBe(esperado));
+ it.each([[69,18.5,'moderada'],[69,18.499,'grave'],[70,20,'moderada'],[70,19.999,'grave']])('gravidade IMC idade%s IMC%s => %s',(idade,imc,esperado)=>expect(avaliarGlim({...glimBase,idade,imc}).gravidade).toBe(esperado));
+ it.each([[69,18.5,'ausente'],[69,18.49,'presente'],[70,20,'ausente'],[70,19.99,'presente']])('corte asiático idade%s IMC%s => %s',(idade,imc,esperado)=>expect(c({...glimBase,populacao:'asia',idade,imc},'imc')).toBe(esperado));
+ it('não inventa gravidade para baixo IMC asiático isolado',()=>expect(avaliarGlim({...glimBase,populacao:'asia',imc:18}).gravidade).toBe('indeterminada'));
+ it('não inventa gravidade para massa muscular reduzida isolada',()=>{const r=avaliarGlim({...glimBase,musculo:'sim'});expect(r.status).toBe('criterios_presentes');expect(r.gravidade).toBe('indeterminada');});
+ it('ausência de método muscular não equivale a ausência de redução',()=>{const r=avaliarGlim({...glimBase,involuntaria:'sim',perda:12,metodo:''});expect(r.completos).toBe(false);expect(r.status).toBe('incompleto');expect(r.gravidade).toBeNull();});
+ it('se um critério não foi avaliado, não conclui exclusão',()=>expect(avaliarGlim({...glimBase,musculo:''}).status).toBe('incompleto'));
+ it.each([[50,7,'ausente'],[50,7.01,'presente'],[51,8,'ausente'],[99,14,'ausente'],[99,14.01,'presente'],[100,20,'ausente'],[0,8,'presente']])('ingestão%s%% por%s dias => %s',(ingestaoPct,ingestaoDias,esperado)=>expect(c({...glimBase,ingestao:'reduzida',ingestaoPct,ingestaoDias},'ingestao')).toBe(esperado));
+ it('má assimilação documentada preenche a etiologia mesmo sem ingestão conhecida',()=>expect(c({...glimBase,ingestao:'',absorcao:'sim',evidenciaAbsorcao:'Má absorção documentada'},'ingestao')).toBe('presente'));
+ it('não presume má assimilação só com seleção sem evidência',()=>expect(c({...glimBase,ingestao:'normal',absorcao:'sim'},'ingestao')).toBe('nao_avaliado'));
+ it('não presume inflamação sem evidência',()=>expect(c({...glimBase,evidenciaInflamacao:''},'inflamacao')).toBe('nao_avaliado'));
+ it('fenótipo sem etiologia não basta',()=>{const r=avaliarGlim({...glimBase,imc:18,inflamacao:'nao'});expect(r.status).toBe('criterios_nao_identificados');expect(r.gravidade).toBeNull();});
+ it('sem triagem completa não conclui GLIM',()=>expect(avaliarGlim({...glimBase,triagem:null,imc:18}).status).toBe('aguardando_triagem'));
+ it('baixo risco exige suspeita e justificativa documentadas para prosseguir',()=>{const baixo=must(mustBase);expect(avaliarGlim({...glimBase,triagem:baixo,imc:18}).encaminhado).toBe(false);expect(avaliarGlim({...glimBase,triagem:baixo,imc:18,suspeitaClinica:true,justificativa:'Suspeita clínica persistente documentada'}).status).toBe('criterios_presentes');});
+ it('somente confirma revisão com todos os critérios e encaminhamento',()=>{expect(avaliarGlim({...glimBase,imc:18,revisado:true}).revisado).toBe(true);expect(avaliarGlim({...glimBase,imc:18,metodo:'',revisado:true}).revisado).toBe(false);});
+ it('sem confiabilidade antropométrica não usa perda e IMC',()=>{const r=avaliarGlim({...glimBase,imc:18,involuntaria:'sim',perda:12,antropometriaConfiavel:false});expect(r.criterios[0].estado).toBe('nao_avaliado');expect(r.criterios[1].estado).toBe('nao_avaliado');});
+ it('perda intencional não preenche o critério de perda',()=>expect(c({...glimBase,perda:12,involuntaria:'nao'},'perda')).toBe('ausente'));
+});
+describe('integração do formulário pt-BR',()=>{
+ const f={...nutriVazio(),data:'2026-01-01',idade:'70',peso:'54',altura:'170',pesoHabitual:'60',mesesPerda:'6'};
+ it('calcula perda(60−54)/60×100 = 10% e IMC54/1,7² = 18,6851',()=>{const r=avaliarNutricional(f);expect(r.perda).toBe(10);expect(r.imc).toBeCloseTo(18.6851211,6);});
+ it('não inicia avaliação nova preenchendo zeros implícitos',()=>{const r=avaliarNutricional(f);expect(r.iniciado).toBe(false);expect(r.triagem).toBeNull();expect(r.glim.encaminhado).toBe(false);});
+ it('aceita fração com vírgula no tempo pré-UTI',()=>{const r=avaliarNutricional({...f,triagemFerramenta:'mnutric',nutricIdade:'70',nutricApache:'20',nutricSofa:'6',nutricComorb:'2',nutricDias:'0,5',nutricData:'2026-01-01',nutricConfirmado:'sim'});expect(r.triagem!.pontos).toBe(5);});
+ it('rejeita campo inválido sem convertê-lo a zero',()=>{const r=avaliarNutricional({...f,nutricApache:'1e2'});expect(r.problemas.nutricApache).toBeTruthy();expect(r.nutric.pontos).toBeNull();});
+ it('rejeita data de admissão depois da avaliação',()=>expect(avaliarNutricional({...f,nutricData:'2026-01-02'}).problemas.nutricData).toBeTruthy());
+ it('rejeita data inexistente',()=>expect(avaliarNutricional({...f,nutricData:'2025-02-30'}).problemas.nutricData).toBeTruthy());
+ it('recusa idade de admissão maior que a idade atual',()=>{const r=avaliarNutricional({...f,nutricIdade:'75',nutricApache:'28',nutricSofa:'10',nutricComorb:'2',nutricDias:'1',nutricData:'2026-01-01',nutricConfirmado:'sim'});expect(r.problemas.nutricIdade).toBeTruthy();expect(r.nutric.pontos).toBeNull();});
+ it('não modifica a ficha recebida',()=>{const antes=structuredClone(f);avaliarNutricional(f);expect(f).toEqual(antes);});
+});
